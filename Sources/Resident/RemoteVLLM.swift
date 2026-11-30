@@ -18,10 +18,9 @@ final class RemoteVLLM: ModelRuntime {
 
     init(load: @escaping () -> [Remote] = { Remotes.load() }) { self.load = load }
 
-    func isPresent() -> Bool { !load().isEmpty }
-
-    func loadedModels() -> [LoadedModel] {
-        load().flatMap { models(for: $0) }
+    func loadedModels(detailed: Bool) -> [LoadedModel]? {
+        let remotes = load()
+        return remotes.isEmpty ? nil : remotes.flatMap { models(for: $0) }
     }
 
     /// The box was rented by something else; releasing it means destroying it there.

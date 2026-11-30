@@ -80,10 +80,10 @@ final class UnmanagedRuntimeTests: XCTestCase {
     }
 }
 
-final class ServingPortsTests: XCTestCase {
+final class RuntimeDiscoveryTests: XCTestCase {
     func testRescansOnlyAfterTheInterval() {
         var scans = 0
-        let ports = ServingPorts(interval: 10) { _ in scans += 1; return false }
+        let ports = RuntimeDiscovery { scans += 1; return .init() }
         let start = Date()
         _ = ports.current(now: start)
         let afterFirst = scans

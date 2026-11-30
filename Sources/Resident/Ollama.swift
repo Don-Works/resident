@@ -12,11 +12,9 @@ final class Ollama: ModelRuntime {
         self.base = base
     }
 
-    func isPresent() -> Bool { Probe.get(base + "/api/tags", timeout: 0.4) != nil }
-
-    func loadedModels() -> [LoadedModel] {
-        guard let root = Probe.json(base + "/api/ps") as? [String: Any],
-              let models = root["models"] as? [[String: Any]] else { return [] }
+    func loadedModels(detailed: Bool) -> [LoadedModel]? {
+        guard let root = Probe.json(base + "/api/ps", timeout: 0.4) as? [String: Any],
+              let models = root["models"] as? [[String: Any]] else { return nil }
 
         return models.compactMap { entry in
             guard let id = (entry["name"] ?? entry["model"]) as? String else { return nil }

@@ -99,4 +99,17 @@ final class StatusTitleTests: XCTestCase {
     func testEmptySampleStillShowsCurrentGPU() {
         XCTAssertEqual(render(sample([])).text, "idle · 0 loaded · gpu 8%")
     }
+    func testServerHeadlineUsesMeasuredProcessGPU() {
+        var m = model("admin", activity: .loaded)
+        m.runtime = "oMLX:8001"
+        m.runtimeInFlight = 1
+        m.processGPUUtilisation = 0.42
+        XCTAssertTrue(render(sample([m])).text.contains("server gpu 42%"))
+    }
+
+    func testKnownIdleModelsRemainVisibleAlongsideAnUninstrumentedRuntime() {
+        let s = sample([model("quiet", activity: .idle), model("other", activity: .loaded)])
+        XCTAssertEqual(render(s).text, "1 idle · 2 loaded · gpu 8%")
+        XCTAssertTrue(render(s).legend.contains { $0.contains("other") })
+    }
 }

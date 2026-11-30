@@ -6,15 +6,15 @@ import Foundation
 final class LlamaServer: ModelRuntime {
     let name = "llama.cpp"
     private let ports: [Int]
-    private let discovered: ServingPorts?
+    private let discovery: RuntimeDiscovery
 
     /// The cumulative predicted-token counter from the last sample, per port, so a rate
     /// can be derived. Only the sampling queue touches this.
     private var previous: [Int: (tokens: Int, at: Date)] = [:]
 
-    init(ports: [Int] = [8080, 8000, 8081], discover: Bool = true) {
+    init(ports: [Int] = [8080, 8000, 8081], discovery: RuntimeDiscovery) {
         self.ports = ports
-        discovered = discover ? ServingPorts(matching: Self.isLlamaServer) : nil
+        self.discovery = discovery
     }
 
     /// Basenames go through NSString: `URL(fileURLWithPath:)` stats the path, and from the
@@ -23,20 +23,21 @@ final class LlamaServer: ModelRuntime {
         arguments.first.map { ($0 as NSString).lastPathComponent == "llama-server" } ?? false
     }
 
-    func isPresent() -> Bool { !liveEndpoints().isEmpty }
-
-    func loadedModels() -> [LoadedModel] {
-        liveEndpoints().map { port, props in
+    func loadedModels(detailed: Bool) -> [LoadedModel]? {
+        let owners = discovery.current().llama
+        let endpoints = liveEndpoints(ports: Set(ports).union(owners.keys))
+        guard !endpoints.isEmpty else { return nil }
+        return endpoints.map { port, props in
             let slots = Probe.json("http://localhost:\(port)/slots", timeout: 0.4) as? [[String: Any]]
             let models = Probe.json("http://localhost:\(port)/v1/models", timeout: 0.4) as? [String: Any]
             let size = Self.weightBytes(models: models) ?? 0
             return Self.model(props: props, slots: slots, port: port, size: size,
-                              reading: throughput(port: port))
+                              reading: throughput(port: port), pid: owners[port])
         }
     }
 
     static func model(props: [String: Any], slots: [[String: Any]]?, port: Int, size: Int,
-                      reading: (rate: Double, at: Date)?) -> LoadedModel {
+                      reading: (rate: Double, at: Date)?, pid: pid_t? = nil) -> LoadedModel {
         let settings = props["default_generation_settings"] as? [String: Any]
         let path = (props["model_path"] as? String) ?? (settings?["model"] as? String)
         let identifier = path.map { ($0 as NSString).lastPathComponent } ?? "model"
@@ -58,7 +59,7 @@ final class LlamaServer: ModelRuntime {
             contextLength: props["n_ctx"] as? Int ?? settings?["n_ctx"] as? Int,
             maxContextLength: nil,
             activity: activity,
-            timeToLive: nil,
+            timeToLive: nil, pid: pid,
             tokensPerSecond: reading?.rate,
             measuredAt: reading?.at.timeIntervalSince1970,
             inFlight: busy,
@@ -72,8 +73,8 @@ final class LlamaServer: ModelRuntime {
         "llama-server holds one model for its lifetime; stop the server to release it"
     }
 
-    private func liveEndpoints() -> [(port: Int, props: [String: Any])] {
-        return Array(Set(ports + (discovered?.current() ?? []))).sorted().compactMap { port in
+    private func liveEndpoints(ports: Set<Int>) -> [(port: Int, props: [String: Any])] {
+        return ports.sorted().compactMap { port in
             guard let props = Probe.json("http://localhost:\(port)/props", timeout: 0.4)
                     as? [String: Any] else { return nil }
             return (port, props)

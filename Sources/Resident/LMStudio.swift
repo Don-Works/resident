@@ -21,12 +21,11 @@ final class LMStudio: ModelRuntime {
         stream = LMStudioStream(live: live)
     }
 
-    func isPresent() -> Bool { Probe.get(base + "/api/v0/models", timeout: 0.4) != nil }
+    func loadedModels(detailed: Bool) -> [LoadedModel]? {
+        guard let root = Probe.json(base + "/api/v0/models", timeout: 0.4) as? [String: Any],
+              let entries = root["data"] as? [[String: Any]] else { return nil }
 
-    func loadedModels() -> [LoadedModel] {
-        guard let root = Probe.json(base + "/api/v0/models") as? [String: Any],
-              let entries = root["data"] as? [[String: Any]] else { return [] }
-
+        if detailed { enrichment.refreshBlocking() }
         let loaded = entries.filter { ($0["state"] as? String) == "loaded" }
         enrichment.refreshIfNeeded(identifiers: loaded.compactMap { $0["id"] as? String })
         if live { stream.ensureRunning() }
@@ -73,10 +72,6 @@ final class LMStudio: ModelRuntime {
             )
         }
     }
-
-    /// Fetches the slow detail synchronously. One-shot commands use this when they are
-    /// asked for exact per-model activity rather than whatever the cache holds.
-    func refreshDetail() { enrichment.refreshBlocking() }
 
     func stop() { stream.stop() }
 

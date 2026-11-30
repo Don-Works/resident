@@ -49,7 +49,7 @@ enum CLI {
             return
         }
         if !sample.models.local.isEmpty {
-            print(modelTable(sample.models.local, peak: Hardware.current.peakBandwidth))
+            print(modelTable(sample.models.local, peak: Hardware.current.peakBandwidth, at: sample.ts))
         }
         if !sample.models.remotes.isEmpty {
             if !sample.models.local.isEmpty { print("") }
@@ -80,7 +80,7 @@ enum CLI {
 
         if !sample.models.local.isEmpty {
             lines.append("")
-            lines.append(modelTable(sample.models.local, peak: Hardware.current.peakBandwidth))
+            lines.append(modelTable(sample.models.local, peak: Hardware.current.peakBandwidth, at: sample.ts))
         }
         if !sample.models.remotes.isEmpty {
             lines.append("")
@@ -119,9 +119,10 @@ enum CLI {
         return lines.joined(separator: "\n")
     }
 
-    static func modelTable(_ models: [LoadedModel], peak: Double?) -> String {
-        var lines = [Format.pad("MODEL", 34) + Format.pad("SIZE", 11, right: true) + "  "
-            + Format.pad("QUANT", 8) + Format.pad("STATE", 12)
+    static func modelTable(_ models: [LoadedModel], peak: Double?, at timestamp: Double) -> String {
+        let width = min(64, max(34, (models.map { $0.menuName.count }.max() ?? 0) + 2))
+        var lines = [Format.pad("MODEL", width) + Format.pad("SIZE", 11, right: true) + "  "
+            + Format.pad("QUANT", 8) + Format.pad("STATE", 16)
             + Format.pad("NOW TOK/S", 12, right: true)
             + Format.pad("CEILING", 11, right: true) + "  CONTEXT"]
 
@@ -131,10 +132,10 @@ enum CLI {
             let measured = model.currentTokensPerSecond.map { Format.tokens($0) } ?? "—"
             let size = Format.bytes(model.sizeBytes) + (model.sizeIsApproximate ? "~" : "")
             let context = model.contextLength.map { Format.contextLength($0) } ?? "—"
-            lines.append(Format.pad(model.displayName, 34)
+            lines.append(Format.pad(model.menuName, width)
                 + Format.pad(size, 11, right: true) + "  "
                 + Format.pad(model.quantisation ?? "—", 8)
-                + Format.pad(model.activity.label, 12)
+                + Format.pad(model.activityLabel(at: timestamp), 16)
                 + Format.pad(measured, 12, right: true)
                 + Format.pad(ceiling, 11, right: true) + "  " + context)
         }

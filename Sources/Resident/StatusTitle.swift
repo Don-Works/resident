@@ -20,17 +20,20 @@ enum StatusTitle {
         let runtimeActivity = Dictionary(grouping: sample.models.filter { ($0.runtimeInFlight ?? 0) > 0 }, by: \.runtime)
         guard let model = sample.working else {
             if let runtime = runtimeActivity.keys.sorted().first,
-               let count = runtimeActivity[runtime]?.first?.runtimeInFlight {
-                parts += [runtime, "\(count) in flight", localGPU]
+               let server = runtimeActivity[runtime]?.first, let count = server.runtimeInFlight {
+                let gpu = server.processGPUUtilisation.map { "server gpu " + Format.percent($0) } ?? localGPU
+                parts += [runtime, "\(count) in flight", gpu]
                 return Rendering(text: parts.joined(separator: " · "), legend: [freshness,
                     "\(runtime) is serving \(count) request(s). Its public API does not identify the active model.",
                     "Loaded there: " + (runtimeActivity[runtime]?.map(\.identifier).joined(separator: ", ") ?? ""),
                     "\(localGPU) — this Mac's whole GPU, including other apps"])
             }
-            let unknown = sample.models.contains { $0.activity == .loaded && !$0.isEmbedding }
-            parts += [unknown ? "activity unknown" : "idle", "\(sample.models.count) loaded", localGPU]
+            let unknown = sample.models.filter { $0.activity == .loaded && !$0.isEmbedding }
+            let idle = sample.models.filter { $0.activity == .idle }.count
+            let activity = unknown.isEmpty ? "idle" : (idle > 0 ? "\(idle) idle" : "activity unknown")
+            parts += [activity, "\(sample.models.count) loaded", localGPU]
             return Rendering(text: parts.joined(separator: " · "), legend: [freshness,
-                unknown ? "A loaded runtime does not report current activity."
+                !unknown.isEmpty ? "Activity unavailable for " + unknown.map(\.displayName).joined(separator: ", ")
                     : "No predictions in flight; loaded models still occupy memory.",
                 "\(localGPU) — this Mac's whole GPU, including other apps"])
         }
@@ -58,6 +61,7 @@ enum StatusTitle {
                 : Format.tokens(rate))
         }
         parts.append(model.remote.map { $0.gpuUtilisation.map { "gpu " + Format.percent($0) } ?? "gpu —" }
+            ?? model.processGPUUtilisation.map { "server gpu " + Format.percent($0) }
             ?? "gpu " + Format.percent(sample.gpuUtilisation))
         return parts
     }

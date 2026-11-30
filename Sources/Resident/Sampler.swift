@@ -4,6 +4,7 @@ import Foundation
 /// and must never be on the path that draws the menu.
 final class Sampler {
     private let runtimes: [ModelRuntime]
+    private var processGPU = GPU.ProcessUsage()
     private let hardware = Hardware.current
     /// When true, runtimes that only report some facts slowly are asked to fetch them
     /// and waited for. Costs seconds; used by one-shot commands, never by the menu.
@@ -17,9 +18,14 @@ final class Sampler {
     /// stream that reports throughput. Costs a child process, so only long-running
     /// modes ask for it.
     init(runtimes: [ModelRuntime]? = nil, detailed: Bool = false, live: Bool = false) {
-        self.runtimes = runtimes
-            ?? [LMStudio(live: live), Ollama(), LlamaServer(), OMLX(), UnmanagedRuntime(), RemoteVLLM()]
+        self.runtimes = runtimes ?? Self.defaultRuntimes(live: live)
         self.detailed = detailed
+    }
+
+    static func defaultRuntimes(live: Bool = false) -> [ModelRuntime] {
+        let discovery = RuntimeDiscovery()
+        return [LMStudio(live: live), Ollama(), LlamaServer(discovery: discovery),
+                OMLX(discovery: discovery), UnmanagedRuntime(discovery: discovery), RemoteVLLM()]
     }
 
     func stop() { runtimes.forEach { $0.stop() } }
@@ -28,16 +34,21 @@ final class Sampler {
         let startedAt = Date().timeIntervalSince1970
         var models: [LoadedModel] = []
         var seen: [String] = []
-        for runtime in runtimes where runtime.isPresent() {
+        for runtime in runtimes {
+            guard let loaded = runtime.loadedModels(detailed: detailed) else { continue }
             seen.append(runtime.name)
-            if detailed { runtime.refreshDetail() }
-            models.append(contentsOf: runtime.loadedModels())
+            models.append(contentsOf: loaded)
         }
 
         let memory = MemoryStats.read()
         let pagingRate: Double? = memory.flatMap { swapoutRate(from: $0) }
         let swap = Sysctl.swapUsage()
         let gpu = GPU.read()
+        let times = GPU.processTimes(for: Set(models.compactMap(\.pid)))
+        let usage = processGPU.update(times, at: ProcessInfo.processInfo.systemUptime)
+        for i in models.indices {
+            models[i].processGPUUtilisation = models[i].pid.flatMap { usage[$0] }
+        }
 
         let snapshot = Sample.MemorySnapshot(
             total: memory?.totalBytes ?? hardware.totalMemory,

@@ -13,7 +13,7 @@ final class UnmanagedRuntime: ModelRuntime {
     let name = "unmanaged"
 
     /// Below this a process is a client, a tokeniser or a launcher — not weights.
-    private let footprintFloor = 900 * 1024 * 1024
+    static let footprintFloor = 900 * 1024 * 1024
 
     private static let signatures = [
         "omlx_elision.server", "cuda_elision.server", "vllm_elision.server",
@@ -22,15 +22,18 @@ final class UnmanagedRuntime: ModelRuntime {
         "exllama", "tabbyapi",
     ]
 
-    func isPresent() -> Bool { !candidates().isEmpty }
+    private let discovery: RuntimeDiscovery
 
-    func loadedModels() -> [LoadedModel] {
-        candidates().map { candidate in
-            LoadedModel(
-                runtime: name,
-                identifier: String(candidate.pid),
-                displayName: candidate.label,
-                sizeBytes: candidate.resident,
+    init(discovery: RuntimeDiscovery) { self.discovery = discovery }
+
+    func loadedModels(detailed: Bool) -> [LoadedModel]? {
+        let models = discovery.current().unmanaged.compactMap { pid, name -> LoadedModel? in
+            guard let bytes = ProcessList.footprintBytes(of: pid), bytes >= Self.footprintFloor else { return nil }
+            return LoadedModel(
+                runtime: self.name,
+                identifier: String(pid),
+                displayName: name,
+                sizeBytes: bytes,
                 quantisation: nil,
                 parameters: nil,
                 architecture: nil,
@@ -39,31 +42,16 @@ final class UnmanagedRuntime: ModelRuntime {
                 maxContextLength: nil,
                 activity: .loaded,
                 timeToLive: nil,
-                pid: candidate.pid,
+                pid: pid,
                 sizeIsApproximate: true
             )
         }
+        return models.isEmpty ? nil : models
     }
 
     /// Killing somebody's inference server is not a menu-bar-sized decision.
     func unload(_ model: LoadedModel) -> String? {
         "Resident does not stop unmanaged processes; quit it yourself (pid \(model.identifier))"
-    }
-
-    private struct Candidate {
-        var pid: pid_t
-        var label: String
-        var resident: Int
-    }
-
-    private func candidates() -> [Candidate] {
-        ProcessList.all().compactMap { pid in
-            // Footprint first: reading arguments costs far more, and most processes are small.
-            guard let resident = ProcessList.footprintBytes(of: pid), resident >= footprintFloor,
-                  let arguments = ProcessList.arguments(of: pid),
-                  let label = Self.modelName(arguments: arguments) else { return nil }
-            return Candidate(pid: pid, label: label, resident: resident)
-        }
     }
 
     static func modelName(arguments: [String]) -> String? {
@@ -129,15 +117,6 @@ enum ProcessList {
             let port = UInt16(truncatingIfNeeded: socket.psi.soi_proto.pri_tcp.tcpsi_ini.insi_lport)
             return Int(UInt16(bigEndian: port))
         }
-    }
-
-    /// Ports served by every process whose argument vector satisfies `matches`.
-    static func servingPorts(where matches: ([String]) -> Bool) -> [Int] {
-        // Arguments first: one call per process, where sockets cost one call per descriptor.
-        Array(Set(all().flatMap { pid -> [Int] in
-            guard let arguments = arguments(of: pid), matches(arguments) else { return [] }
-            return listeningPorts(of: pid)
-        })).sorted()
     }
 
     /// The full argument vector, which is where a Python inference server names itself.

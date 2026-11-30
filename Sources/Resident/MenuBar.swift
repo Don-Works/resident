@@ -42,7 +42,7 @@ final class MenuBarController: NSObject {
 
     /// Sampling talks to model runtimes over HTTP, so it never runs on the main thread.
     private func refresh(then completion: (() -> Void)? = nil) {
-        if let sample {
+        if let sample, Date().timeIntervalSince1970 - sample.ts > max(3, interval * 3) {
             updateStatusItem(sample: sample, verdict: verdict)
         }
         guard !sampling else { completion?(); return }
@@ -57,7 +57,9 @@ final class MenuBarController: NSObject {
                 self.verdict = verdict
                 self.updateStatusItem(sample: sample, verdict: verdict)
                 self.alertIfThrashing(verdict)
-                self.rebuildMenu(sample: sample, verdict: verdict)
+                if self.menuIsOpen || self.menu.items.isEmpty {
+                    self.rebuildMenu(sample: sample, verdict: verdict)
+                }
                 completion?()
             }
         }
@@ -175,7 +177,7 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func releaseIdle() {
-        let candidates = verdict.reclaimCandidates
+        let candidates = verdict.reclaimCandidates.filter(\.supportsRelease)
         guard !candidates.isEmpty else { return }
         let list = candidates
             .map { "• \($0.displayName) — \(Format.bytes($0.sizeBytes))" }

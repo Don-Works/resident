@@ -93,7 +93,7 @@ struct Sample: Codable, Sendable {
 
     /// Only a request currently in flight can own the activity headline.
     var working: LoadedModel? {
-        models.filter { $0.activity == .generating || $0.activity == .loading }.sorted {
+        models.filter { $0.activity == .generating || $0.activity == .loading || $0.activity == .queued }.sorted {
             if ($0.activity == .generating) != ($1.activity == .generating) { return $0.activity == .generating }
             let left = $0.currentRate(at: ts) ?? 0
             let right = $1.currentRate(at: ts) ?? 0

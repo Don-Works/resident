@@ -3,11 +3,12 @@ import Foundation
 /// One model currently occupying memory, however it got there.
 struct LoadedModel: Codable, Sendable, Equatable {
     enum Activity: String, Codable, Sendable {
-        case generating, loading, idle, loaded
+        case generating, loading, queued, idle, loaded
 
         var label: String {
             switch self {
             case .generating: return "generating"
+            case .queued: return "queued"
             case .loading: return "loading"
             case .idle: return "idle"
             case .loaded: return "unknown"
@@ -54,6 +55,29 @@ struct LoadedModel: Codable, Sendable, Equatable {
     var currentTokensPerSecond: Double? = nil
     /// Runtime-wide in-flight count when the server cannot attribute activity to a model.
     var runtimeInFlight: Int? = nil
+
+    /// Runtime timestamp of the most recent model access, including load and request completion.
+    var lastAccess: Double? = nil
+
+    /// Metal execution time for the serving process, as a fraction of the sampling interval.
+    var processGPUUtilisation: Double? = nil
+
+    var supportsRelease: Bool { runtime == "LM Studio" || runtime == "Ollama" }
+
+    var menuName: String {
+        if (runtime.hasPrefix("oMLX:") || runtime.hasPrefix("llama.cpp:")), identifier != displayName {
+            return "\(identifier) (\(displayName))"
+        }
+        return displayName
+    }
+
+    func activityLabel(at timestamp: Double) -> String {
+        guard activity == .loaded, runtimeInFlight != nil else { return activity.label }
+        if let lastAccess, lastAccess > 0, lastAccess <= timestamp + 1 {
+            return "used \(Format.duration(max(0, timestamp - lastAccess))) ago"
+        }
+        return "loaded"
+    }
 
     func currentRate(at timestamp: Double) -> Double? {
         guard let rate = currentTokensPerSecond, rate.isFinite, rate >= 0,
@@ -141,18 +165,14 @@ extension Array where Element == LoadedModel {
 protocol ModelRuntime {
     /// Shown in the menu and in `resident status`.
     var name: String { get }
-    /// Cheap check so an absent runtime costs nothing per sample.
-    func isPresent() -> Bool
-    func loadedModels() -> [LoadedModel]
+    /// One read per sample. Nil means absent. An empty list means present with no models.
+    func loadedModels(detailed: Bool) -> [LoadedModel]?
     /// Asks the runtime to release one model. Returns nil on success, a reason on failure.
     func unload(_ model: LoadedModel) -> String?
-    /// Fetches anything the runtime only reports slowly, and waits for it.
-    func refreshDetail()
     /// Releases anything long-lived the runtime holds — a child process, a socket.
     func stop()
 }
 
 extension ModelRuntime {
-    func refreshDetail() {}
     func stop() {}
 }

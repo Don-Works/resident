@@ -102,14 +102,22 @@ counted as idle or reclaimable. GPU use is the whole device, including other app
 
 Resident also reads oMLX on `127.0.0.1:8001` and on any port an `omlx serve` or
 `omlx-server` process is listening on, using `/api/status` and
-`/v1/models/status`. Loaded models and loading states are shown individually. Its
-public API reports a runtime-wide in-flight count; Resident names the runtime when
-busy without inventing per-model attribution or treating average historical speed
-as live throughput. This integration is read-only.
+`/v1/models/status`. The menu shows the underlying model ID and its alias. While the
+server is busy, Resident reads per-model request counts when the
+local dashboard activity endpoint is accessible. When only the server-wide count
+is available, the title shows that count and the rows show each model’s last
+access (load, request start or completion), or `loaded` if no time is available.
+This integration is read-only.
+
+For local models with a known serving process, the menu measures GPU time from
+the Apple GPU driver's Metal client counters across successive samples. Models
+hosted by the same process share one labelled reading. Its percentage is the
+accumulated Metal execution time divided by elapsed time. Concurrent work can
+overlap. The GPU gauge remains the utilisation of the whole device.
 
 Open the menu for the verdict, the ceilings, and a row per model. Each model row is a
 submenu carrying its quantisation, context window, idle timeout, last measured rate,
-and a **Release** action that asks the owning runtime to unload it.
+and a **Release** action for models that LM Studio or Ollama can unload.
 
 The same readings work over SSH:
 
@@ -149,7 +157,7 @@ each reports roughly half; a single request gets the whole bus.
 |---|---|---|
 | LM Studio | `lms log stream --source model --stats` | generation rate of the last completed prediction on that model, prompt processing excluded |
 | llama.cpp | `/metrics` → `llamacpp:tokens_predicted_total`, as a rate | average over the last sample interval |
-| oMLX | `/api/status`, `/v1/models/status` | current loaded/loading states and runtime-wide request count; no live token rate |
+| oMLX | `/api/status`, `/v1/models/status` | model residency and request counts, with last-access timestamps when only the server count is available |
 | Ollama | — | not reported by Ollama's API |
 | process scan | — | no API to ask |
 
@@ -266,7 +274,7 @@ almost all of it waiting on model-runtime HTTP.
 | Ollama | `/api/ps` | `size_vram` | — | — | `keep_alive: 0` |
 | llama.cpp | `/props` on 8080/8000/8081 and every port a `llama-server` process listens on | `/v1/models` weight size | `/slots` | `/metrics` | no — stop the server |
 | vLLM on a remote box | `remotes.json` → `/metrics` | not this machine's memory | `num_requests_running` | token counters, as a rate | no — stop the box |
-| oMLX | `/api/status` on 8001 and every port an oMLX process listens on | `/v1/models/status` | `/api/status` in-flight count | — | no |
+| oMLX | `/api/status` on 8001 and every port an oMLX process listens on | `/v1/models/status` | `/admin/api/activity` when available, otherwise server count and last access | — | no |
 | MLX (`mlx_lm`, `mlx_vlm`, `mlx_audio`, MTPLX), vLLM (local), others | process scan, named from `--model` | physical footprint (Activity Monitor's Memory) | — | — | no |
 
 Anything found by process scan is marked with `~`, because a process's footprint

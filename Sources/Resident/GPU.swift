@@ -43,10 +43,62 @@ enum GPU {
         return nil
     }
 
+    /// Metal clients publish cumulative nanoseconds. A shared server has one process reading.
+    static func processTimes(for pids: Set<pid_t>) -> [pid_t: [UInt64: UInt64]] {
+        guard !pids.isEmpty else { return [:] }
+        let gpu = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AGXAccelerator"))
+        guard gpu != 0 else { return [:] }
+        defer { IOObjectRelease(gpu) }
+
+        var clients: io_iterator_t = 0
+        guard IORegistryEntryGetChildIterator(gpu, kIOServicePlane, &clients) == KERN_SUCCESS else { return [:] }
+        defer { IOObjectRelease(clients) }
+        var times: [pid_t: [UInt64: UInt64]] = [:]
+        while case let client = IOIteratorNext(clients), client != 0 {
+            defer { IOObjectRelease(client) }
+            guard IOObjectConformsTo(client, "AGXDeviceUserClient") != 0,
+                  let creator = property("IOUserClientCreator", of: client) as? String,
+                  creator.hasPrefix("pid "), let comma = creator.firstIndex(of: ","),
+                  let pid = pid_t(creator[creator.index(creator.startIndex, offsetBy: 4)..<comma]),
+                  pids.contains(pid),
+                  let usage = property("AppUsage", of: client) as? [[String: Any]] else { continue }
+            let counters = usage.filter { $0["API"] as? String == "Metal" }
+                .compactMap { ($0["accumulatedGPUTime"] as? NSNumber)?.uint64Value }
+            var id: UInt64 = 0
+            if !counters.isEmpty, IORegistryEntryGetRegistryEntryID(client, &id) == KERN_SUCCESS {
+                times[pid, default: [:]][id] = counters.reduce(0, +)
+            }
+        }
+        return times
+    }
+
+    struct ProcessUsage {
+        private var previous: [pid_t: [UInt64: UInt64]] = [:]
+        private var sampledAt: TimeInterval?
+
+        mutating func update(_ times: [pid_t: [UInt64: UInt64]], at now: TimeInterval) -> [pid_t: Double] {
+            defer {
+                previous = times
+                sampledAt = now
+            }
+            guard let sampledAt, now > sampledAt else { return [:] }
+            var result: [pid_t: Double] = [:]
+            for (pid, clients) in times {
+                guard let before = previous[pid], before.keys == clients.keys,
+                      clients.allSatisfy({ $0.value >= before[$0.key, default: 0] }) else { continue }
+                let nanos = clients.reduce(0.0) { $0 + Double($1.value - before[$1.key, default: 0]) }
+                result[pid] = nanos / (1_000_000_000 * (now - sampledAt))
+            }
+            return result
+        }
+    }
+
+    private static func property(_ key: String, of service: io_registry_entry_t) -> Any? {
+        IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+    }
+
     private static func statistics(of service: io_registry_entry_t) -> [String: Any]? {
-        let key = "PerformanceStatistics" as CFString
-        let property = IORegistryEntryCreateCFProperty(service, key, kCFAllocatorDefault, 0)
-        return property?.takeRetainedValue() as? [String: Any]
+        property("PerformanceStatistics", of: service) as? [String: Any]
     }
 
     private static func percent(_ value: Any?) -> Double {

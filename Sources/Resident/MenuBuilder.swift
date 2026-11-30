@@ -81,21 +81,24 @@ enum MenuBuilder {
                 : "        \(runtimes.joined(separator: ", ")) running, nothing loaded"))
         }
 
+        let byPID = Dictionary(grouping: local.filter { $0.pid != nil }, by: \.pid)
+        let nameWidth = min(56, max(26, local.map { $0.menuName.count }.max() ?? 0) + 2)
+        var shown = Set<pid_t>()
         for model in local {
-            let measured = model.currentRate(at: sample.ts).map { Format.tokens($0) } ?? ""
-            let size = Format.bytes(model.sizeBytes) + (model.sizeIsApproximate ? "~" : "")
-            let line = "\(activityMark(model))  \(Format.pad(size, 10, right: true))  "
-                + "\(Format.pad(model.displayName, 26))\(Format.pad(model.quantisation ?? "", 9))"
-                + "\(Format.pad(model.activity.label, 12))"
-                + "\(Format.pad(measured, 10, right: true))"
-
-            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            item.attributedTitle = NSAttributedString(
-                string: line,
-                attributes: [.font: model.activity == .generating ? monoBold : mono])
-            item.identifier = NSUserInterfaceItemIdentifier("model-\(model.runtime)-\(model.identifier)")
-            item.submenu = submenu(for: model, target: target, unload: unload)
-            menu.addItem(item)
+            if let pid = model.pid, let siblings = byPID[pid], siblings.count > 1 {
+                guard shown.insert(pid).inserted else { continue }
+                let gpu = model.processGPUUtilisation.map(Format.percent) ?? "—"
+                let item = detail("\(model.runtime) · GPU \(gpu) shared by \(siblings.count) models")
+                item.identifier = NSUserInterfaceItemIdentifier("gpu-\(pid)")
+                menu.addItem(item)
+                for sibling in siblings {
+                    menu.addItem(localRow(sibling, width: nameWidth, shared: true, at: sample.ts,
+                                          target: target, unload: unload))
+                }
+            } else {
+                menu.addItem(localRow(model, width: nameWidth, shared: false, at: sample.ts,
+                                      target: target, unload: unload))
+            }
         }
 
         if !local.isEmpty {
@@ -103,6 +106,26 @@ enum MenuBuilder {
         }
 
         buildRemotes(into: menu, remotes: sample.models.remotes)
+    }
+
+    private static func localRow(_ model: LoadedModel, width nameWidth: Int, shared: Bool,
+                                 at timestamp: Double, target: AnyObject, unload: Selector) -> NSMenuItem {
+        let measured = model.currentRate(at: timestamp).map { Format.tokens($0) } ?? ""
+        let size = Format.bytes(model.sizeBytes) + (model.sizeIsApproximate ? "~" : "")
+        let gpu = (shared ? nil : model.processGPUUtilisation)
+            .map { "  GPU " + Format.percent($0) } ?? ""
+        let line = "\(activityMark(model))  \(Format.pad(size, 10, right: true))  "
+            + "\(Format.pad(Format.shortName(model.menuName, limit: nameWidth - 1), nameWidth))\(Format.pad(model.quantisation ?? "", 9))"
+            + "\(Format.pad(model.activityLabel(at: timestamp), 16))"
+            + "\(Format.pad(measured, 10, right: true))" + gpu
+
+        let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        item.attributedTitle = NSAttributedString(
+            string: line,
+            attributes: [.font: model.activity == .generating ? monoBold : mono])
+        item.identifier = NSUserInterfaceItemIdentifier("model-\(model.runtime)-\(model.identifier)")
+        item.submenu = submenu(for: model, target: target, unload: unload)
+        return item
     }
 
     /// Boxes elsewhere, each on its own row: who owns it, what it is, and the readings
@@ -177,6 +200,10 @@ enum MenuBuilder {
                                 unload: Selector) -> NSMenu {
         let submenu = NSMenu()
         submenu.addItem(caption("\(model.runtime) · \(model.identifier)"))
+        if let pid = model.pid {
+            let usage = model.processGPUUtilisation.map(Format.percent) ?? "—"
+            submenu.addItem(caption("Serving process \(pid) · GPU \(usage) (Metal time during this interval)"))
+        }
         if let rate = model.tokensPerSecond, let at = model.measuredAt {
             let ago = Format.duration(max(Date().timeIntervalSince1970 - at, 0))
             let count = model.inFlight > 1 ? " · \(model.inFlight) in flight" : ""
@@ -204,6 +231,10 @@ enum MenuBuilder {
         }
 
         submenu.addItem(.separator())
+        guard model.supportsRelease else {
+            submenu.addItem(caption("Managed by \(model.runtime)"))
+            return submenu
+        }
         let item = NSMenuItem(title: "Release \(model.displayName)…", action: unload,
                               keyEquivalent: "")
         item.target = target
@@ -214,12 +245,13 @@ enum MenuBuilder {
 
     static func buildActions(into menu: NSMenu, verdict: Verdict, target: AnyObject,
                              release: Selector, copyReport: Selector, quit: Selector) {
-        let title = verdict.reclaimable > 0
-            ? "Release \(Format.bytes(verdict.reclaimable)) of Idle Models…"
+        let releasable = verdict.reclaimCandidates.filter(\.supportsRelease).totalBytes
+        let title = releasable > 0
+            ? "Release \(Format.bytes(releasable)) of Idle Models…"
             : "Nothing Idle to Release"
-        let releaseItem = NSMenuItem(title: title, action: release, keyEquivalent: "")
+        let releaseItem = NSMenuItem(title: title, action: releasable > 0 ? release : nil, keyEquivalent: "")
         releaseItem.target = target
-        releaseItem.isEnabled = verdict.reclaimable > 0
+        releaseItem.isEnabled = releasable > 0
         menu.addItem(releaseItem)
 
         let report = NSMenuItem(title: "Copy Report", action: copyReport, keyEquivalent: "c")
@@ -240,7 +272,7 @@ enum MenuBuilder {
     private static func activityMark(_ model: LoadedModel) -> String {
         switch model.activity {
         case .generating: return "▶"
-        case .loading: return "…"
+        case .loading, .queued: return "…"
         case .idle: return "·"
         case .loaded: return " "
         }
