@@ -167,17 +167,18 @@ final class MenuBarController: NSObject {
 
     @objc private func unloadModel(_ item: NSMenuItem) {
         guard let model = item.representedObject as? LoadedModel else { return }
+        let warning = model.isOMLX ? " oMLX may interrupt active or queued requests for this model." : ""
         confirm(
             title: "Release \(model.displayName)?",
             body: "\(model.runtime) will free about \(Format.bytes(model.sizeBytes)). "
-                + "It reloads on the next request, which takes as long as loading it did."
+                + "It reloads on the next request, which takes as long as loading it did." + warning
         ) { [weak self] in
             self?.perform(models: [model])
         }
     }
 
     @objc private func releaseIdle() {
-        let candidates = verdict.reclaimCandidates.filter(\.supportsRelease)
+        let candidates = verdict.reclaimCandidates.filter(\.supportsIdleRelease)
         guard !candidates.isEmpty else { return }
         let list = candidates
             .map { "• \($0.displayName) — \(Format.bytes($0.sizeBytes))" }

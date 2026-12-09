@@ -107,7 +107,13 @@ server is busy, Resident reads per-model request counts when the
 local dashboard activity endpoint is accessible. When only the server-wide count
 is available, the title shows that count and the rows show each model’s last
 access (load, request start or completion), or `loaded` if no time is available.
-This integration is read-only.
+For authenticated activity and manual release, give Resident access to a macOS
+Keychain generic password with service `resident`, account `omlx:<port>`, and the
+server's main API key as the password. Grant access to the Resident app and CLI
+if macOS requires it. Public status works without the item, and Resident uses the
+key when a server requires authentication for status. Manual release may
+interrupt requests for that model. For safe idle release, configure oMLX's
+per-model `ttl_seconds` or global `idle_timeout.idle_timeout_seconds` setting.
 
 For local models with a known serving process, the menu measures GPU time from
 the Apple GPU driver's Metal client counters across successive samples. Models
@@ -274,7 +280,7 @@ almost all of it waiting on model-runtime HTTP.
 | Ollama | `/api/ps` | `size_vram` | — | — | `keep_alive: 0` |
 | llama.cpp | `/props` on 8080/8000/8081 and every port a `llama-server` process listens on | `/v1/models` weight size | `/slots` | `/metrics` | no — stop the server |
 | vLLM on a remote box | `remotes.json` → `/metrics` | not this machine's memory | `num_requests_running` | token counters, as a rate | no — stop the box |
-| oMLX | `/api/status` on 8001 and every port an oMLX process listens on | `/v1/models/status` | `/admin/api/activity` when available, otherwise server count and last access | — | no |
+| oMLX | `/api/status` on 8001 and every port an oMLX process listens on | `/v1/models/status` | `/admin/api/activity` when available, otherwise server count and last access | Keychain | manual |
 | MLX (`mlx_lm`, `mlx_vlm`, `mlx_audio`, MTPLX), vLLM (local), others | process scan, named from `--model` | physical footprint (Activity Monitor's Memory) | — | — | no |
 
 Anything found by process scan is marked with `~`, because a process's footprint

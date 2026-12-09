@@ -226,6 +226,9 @@ enum MenuBuilder {
         if let ttl = model.timeToLive {
             submenu.addItem(caption("unloads itself after \(Format.duration(ttl)) idle"))
         }
+        if model.isPinned == true {
+            submenu.addItem(caption("Pinned"))
+        }
         if model.sizeIsApproximate {
             submenu.addItem(caption("size includes runtime overhead or estimates"))
         }
@@ -245,7 +248,7 @@ enum MenuBuilder {
 
     static func buildActions(into menu: NSMenu, verdict: Verdict, target: AnyObject,
                              release: Selector, copyReport: Selector, quit: Selector) {
-        let releasable = verdict.reclaimCandidates.filter(\.supportsRelease).totalBytes
+        let releasable = verdict.reclaimCandidates.filter(\.supportsIdleRelease).totalBytes
         let title = releasable > 0
             ? "Release \(Format.bytes(releasable)) of Idle Models…"
             : "Nothing Idle to Release"

@@ -9,9 +9,13 @@ extension CLI {
         }
 
         let targets = loaded.filter { _, model in
-            if idleOnly { return model.activity == .idle && model.supportsRelease }
+            if idleOnly { return model.supportsIdleRelease }
             guard let identifier else { return false }
             return model.identifier == identifier || model.displayName == identifier
+        }
+
+        if idleOnly && loaded.contains(where: { $0.1.isOMLX }) {
+            print("Skipped oMLX. Configure safe idle release in oMLX using per-model ttl_seconds or global idle_timeout.idle_timeout_seconds.")
         }
 
         guard !targets.isEmpty else {

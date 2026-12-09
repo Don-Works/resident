@@ -62,10 +62,16 @@ struct LoadedModel: Codable, Sendable, Equatable {
     /// Metal execution time for the serving process, as a fraction of the sampling interval.
     var processGPUUtilisation: Double? = nil
 
-    var supportsRelease: Bool { runtime == "LM Studio" || runtime == "Ollama" }
+    var isPinned: Bool? = nil
+    var omlxAdminAvailable: Bool? = nil
+
+    var isOMLX: Bool { runtime.hasPrefix("oMLX:") }
+    var supportsRelease: Bool { runtime == "LM Studio" || runtime == "Ollama" || omlxAdminAvailable == true }
+    // oMLX's manual endpoint can abort a request that starts after an activity sample.
+    var supportsIdleRelease: Bool { activity == .idle && supportsRelease && !isOMLX }
 
     var menuName: String {
-        if (runtime.hasPrefix("oMLX:") || runtime.hasPrefix("llama.cpp:")), identifier != displayName {
+        if (isOMLX || runtime.hasPrefix("llama.cpp:")), identifier != displayName {
             return "\(identifier) (\(displayName))"
         }
         return displayName
